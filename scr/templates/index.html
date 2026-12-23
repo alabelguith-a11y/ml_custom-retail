@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Customer churn</title>
+<style>
+  :root { color-scheme: light; --ink: #22211d; --soft: #64625a; --line: #d9d7ce; --accent: #1f5fae; }
+  body { font: 16px/1.5 system-ui, sans-serif; color: var(--ink); background: #fcfcfb; max-width: 960px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 26px; margin: 0; } h2 { font-size: 19px; margin: 40px 0 8px; }
+  p { margin: 4px 0 16px; color: var(--soft); }
+  form, .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
+  #form { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+  label { display: block; font-size: 14px; }
+  input { font: inherit; width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #8b897f; border-radius: 4px; background: #fff; color: inherit; }
+  button { font: inherit; padding: 8px 16px; border: 1px solid var(--accent); border-radius: 4px; background: var(--accent); color: #fff; cursor: pointer; }
+  button.id { background: none; color: var(--accent); padding: 4px 10px; }
+  :focus-visible { outline: 3px solid #e09a2b; outline-offset: 2px; }
+  #out { min-height: 84px; margin-top: 20px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 4px; }
+  #out strong { font-size: 24px; display: block; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; } tr.best { font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Will this customer come back?</h1>
+<p>Estimates the chance that a customer buys nothing in the next 90 days.</p>
+
+<h2>Load a real customer</h2>
+<p>Known on 10 September 2011. We also know what each one did afterwards.</p>
+<form id="lookup">
+  <label>Customer ID <input name="id" inputmode="numeric" pattern="[0-9]+" required></label>
+  <button>Load and predict</button>
+</form>
+<div class="row" style="margin-top:12px">{% for id in samples %}<button type="button" class="id">{{ id }}</button>{% endfor %}</div>
+
+<h2>Or enter your own</h2>
+{% set labels = {'recency_days': 'Days since last order', 'tenure_days': 'Days since first order', 'orders': 'Orders', 'revenue': 'Total spent (£)', 'items': 'Items bought', 'unique_products': 'Different products', 'cancelled_orders': 'Cancelled orders', 'orders_last_90d': 'Orders in last 90 days'} %}
+<form id="form">
+  {% for f in features %}
+  <label>{{ labels[f] }} <input name="{{ f }}" type="number" min="0" step="{{ '0.01' if f == 'revenue' else '1' }}" required></label>
+  {% endfor %}
+  <button>Predict</button>
+</form>
+<div id="out" role="status">Load a customer or fill in the form.</div>
+
+<h2>Model comparison</h2>
+<p>Trained on {{ results.train_rows }} customers from June, tested on {{ results.test_rows }} from September. The app uses {{ results.chosen }}.</p>
+<div class="scroll"><table>
+  <tr><th>Model</th><th>Train AUC</th><th>Validation AUC</th><th>Gap</th><th>Test AUC</th><th>Accuracy</th><th>Precision</th><th>Recall</th></tr>
+  {% for name, m in results.models.items() %}
+  <tr{% if name == results.chosen %} class="best"{% endif %}><td>{{ name }}{% if m.overfit %} (overfits){% endif %}</td>
+  {% for k in ['train_auc', 'cv_auc', 'gap', 'test_auc', 'accuracy', 'precision', 'recall'] %}<td>{{ '%.3f' % m[k] }}</td>{% endfor %}</tr>
+  {% endfor %}
+</table></div>
+
+<script>
+const form = document.getElementById('form'), lookup = document.getElementById('lookup'), out = document.getElementById('out');
+let latest = 0;
+function show(title, text) {
+  const s = document.createElement('strong'); s.textContent = title;
+  out.replaceChildren(s, text);
+}
+async function call(url, options) {
+  const r = await fetch(url, options), body = await r.json();
+  if (!r.ok) throw new Error(body.errors.join('. '));
+  return body;
+}
+async function run(work) {
+  const mine = ++latest;
+  let result;
+  try { result = await work(); } catch (e) { result = ['Could not predict', e.message]; }
+  if (mine === latest) show(...result);
+}
+async function predict(actual) {
+  const r = await call('/predict', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(Object.fromEntries(new FormData(form)))});
+  const real = actual === undefined ? '' : actual ? ' In reality, they did not come back.' : ' In reality, they came back.';
+  return [`${(r.churn_probability * 100).toFixed(0)}% chance of leaving`,
+          (r.churn ? 'Likely to leave.' : 'Likely to come back.') + real];
+}
+function load(id) {
+  lookup.elements.id.value = id;
+  run(async () => {
+    const c = await call('/customers/' + id);
+    for (const [k, v] of Object.entries(c.features)) form.elements[k].value = v;
+    return predict(c.actually_churned);
+  });
+}
+form.addEventListener('submit', e => { e.preventDefault(); run(() => predict()); });
+lookup.addEventListener('submit', e => { e.preventDefault(); load(lookup.elements.id.value); });
+document.querySelectorAll('button.id').forEach(b => b.addEventListener('click', () => load(b.textContent)));
+</script>
+</body>
+</html>

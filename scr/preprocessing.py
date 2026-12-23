@@ -4,20 +4,19 @@ Retail Customer Preprocessing & Feature Engineering Pipeline.
 This module encapsulates the complete data preprocessing workflow:
 1. Data loading & cleaning
 2. Feature engineering (date parsing, IP analysis)
-3. Encoding (ordinal, one-hot, target)
-4. Feature selection (variance, correlation, importance)
-5. Imputation (median, KNN, iterative)
-6. Normalization (StandardScaler)
-7. Dimensionality reduction (PCA)
-8. Class balancing (SMOTE)
+3. Encoding (ordinal, one-hot)
+4. Train/test split, then Country target encoding
+5. Feature selection (variance, correlation, importance)
+6. Imputation (median, KNN, iterative)
+7. Normalization (StandardScaler)
+8. Dimensionality reduction (PCA)
+9. Class balancing (SMOTE)
 """
 
 import pandas as pd
 import numpy as np
-import warnings
-warnings.filterwarnings('ignore')
 
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import StandardScaler, TargetEncoder
 from sklearn.impute import KNNImputer
 from sklearn.experimental import enable_iterative_imputer
 from sklearn.impute import IterativeImputer
@@ -27,17 +26,22 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.feature_selection import VarianceThreshold
 from imblearn.over_sampling import SMOTE
 import joblib
-import os
 from pathlib import Path
 
 from utils import (
     ip_is_private, 
     ip_first_octet,
-    detect_missing_values,
     get_high_correlation_pairs,
     create_engineered_features,
-    print_preprocessing_summary
+    parse_registration_date,
 )
+
+# Churn is exactly Recency > 90 in this file. These columns contain or rebuild that answer.
+LEAKY_COLUMNS = [
+    'Recency', 'ChurnRiskCategory', 'CustomerType', 'RFMSegment',
+    'CustomerTenureDays', 'FirstPurchaseDaysAgo', 'LoyaltyLevel',
+    'PreferredMonth', 'FavoriteSeason',
+]
 
 
 class RetailPreprocessor:
@@ -90,11 +94,7 @@ class RetailPreprocessor:
         print('✅ Dropped NewsletterSubscribed (variance = 0)')
         
         # 1.3: Parse RegistrationDate → temporal features
-        self.df['RegistrationDate'] = pd.to_datetime(
-            self.df['RegistrationDate'],
-            dayfirst=True,
-            errors='coerce'
-        )
+        self.df['RegistrationDate'] = parse_registration_date(self.df['RegistrationDate'])
         
         self.df['RegYear'] = self.df['RegistrationDate'].dt.year
         self.df['RegMonth'] = self.df['RegistrationDate'].dt.month
@@ -118,9 +118,12 @@ class RetailPreprocessor:
         # 1.9: Drop CustomerID
         self.df.drop(columns=['CustomerID'], inplace=True)
         print('✅ Dropped CustomerID')
+        
+        self.df.drop(columns=LEAKY_COLUMNS, inplace=True)
+        print(f'✅ Dropped {len(LEAKY_COLUMNS)} columns that reveal Churn')
     
     def step_2_encoding(self) -> None:
-        """Step 2: Ordinal, one-hot, and target encoding."""
+        """Step 2: Ordinal and one-hot encoding."""
         # 1.6: Ordinal encoding
         ordinal_maps = {
             'AgeCategory': {
@@ -128,8 +131,6 @@ class RetailPreprocessor:
                 '35-44': 3, '45-54': 4, '55-64': 5, '65+': 6
             },
             'SpendingCategory': {'Low': 1, 'Medium': 2, 'High': 3, 'VIP': 4},
-            'LoyaltyLevel': {'Nouveau': 1, 'Jeune': 2, 'Établi': 3, 'Ancien': 4},
-            'ChurnRiskCategory': {'Faible': 1, 'Moyen': 2, 'Élevé': 3, 'Critique': 4},
             'BasketSizeCategory': {'Inconnu': 0, 'Petit': 1, 'Moyen': 2, 'Grand': 3},
             'PreferredTimeOfDay': {'Nuit': 0, 'Matin': 1, 'Midi': 2, 'Après-midi': 3, 'Soir': 4},
         }
@@ -142,7 +143,6 @@ class RetailPreprocessor:
         
         # 1.7: One-Hot Encoding
         ohe_features = [
-            'RFMSegment', 'CustomerType', 'FavoriteSeason',
             'WeekendPreference', 'ProductDiversity', 'Gender',
             'AccountStatus', 'Region'
         ]
@@ -157,25 +157,39 @@ class RetailPreprocessor:
         n_ohe = sum(1 for c in self.df.columns 
                     if any(c.startswith(f+'_') for f in ohe_features))
         print(f'✅ One-Hot Encoding: {len(ohe_features)} features → {n_ohe} columns')
-        
-        # 1.8: Target Encoding (Country)
-        if 'Country' in self.df.columns:
-            country_churn_map = self.df.groupby('Country')['Churn'].mean()
-            self.df['Country_TargetEnc'] = self.df['Country'].map(country_churn_map)
-            self.df.drop(columns=['Country'], inplace=True)
-            print('✅ Country → Country_TargetEnc (target encoding)')
     
     def step_3_feature_engineering(self) -> None:
         """Step 3: Create derived features."""
         self.df = create_engineered_features(self.df)
-        print('✅ 10 engineered features created')
+        print('✅ 6 engineered features created')
         print(f'   Total shape: {self.df.shape}')
     
-    def step_4_feature_selection(self) -> None:
-        """Step 4: Feature selection via multiple criteria."""
-        # Separate features and target
-        self.X_full = self.df.drop(columns=['Churn'])
-        y = self.df['Churn'].copy()
+    def step_4_train_test_split(self) -> None:
+        """Step 4: Split first, then encode Country from training answers only."""
+        y = self.df['Churn']
+        
+        self.X_train_raw, self.X_test_raw, self.y_train, self.y_test = train_test_split(
+            self.df.drop(columns=['Churn']), y,
+            test_size=0.20,
+            random_state=42,
+            stratify=y
+        )
+        
+        encoder = TargetEncoder(random_state=42)
+        self.X_train_raw['Country_TargetEnc'] = encoder.fit_transform(
+            self.X_train_raw[['Country']], self.y_train)
+        self.X_test_raw['Country_TargetEnc'] = encoder.transform(self.X_test_raw[['Country']])
+        self.X_train_raw = self.X_train_raw.drop(columns=['Country'])
+        self.X_test_raw = self.X_test_raw.drop(columns=['Country'])
+        
+        print(f'✅ Train/Test split:')
+        print(f'   Train: {self.X_train_raw.shape}  |  Test: {self.X_test_raw.shape}')
+        print(f'   Churn rate — Train: {self.y_train.mean():.3f}  |  Test: {self.y_test.mean():.3f}')
+    
+    def step_5_feature_selection(self) -> None:
+        """Step 5: Feature selection, decided on the training rows only."""
+        self.X_full = self.X_train_raw
+        y = self.y_train
         
         # Criterion 1: Variance Threshold
         vt = VarianceThreshold(threshold=0.0)
@@ -191,14 +205,8 @@ class RetailPreprocessor:
         corr_matrix = X_temp.corr()
         high_corr_pairs = get_high_correlation_pairs(corr_matrix, threshold=0.85)
         
-        cols_to_drop_corr = [
-            'NegativeQuantityCount', 'UniqueInvoices', 'RegYear',
-            'UniqueDescriptions', 'MonetaryMin', 'MinQuantity',
-            'MaxQuantity', 'AvgLinesPerInvoice', 'AvgProductsPerTransaction',
-            'LoyaltyLevel', 'MaxOrderShare', 'WeekendPurchaseRatio',
-            'IsNewCustomer', 'TotalTransactions', 'MonetaryPerDay',
-        ]
-        cols_to_drop_corr = [c for c in cols_to_drop_corr if c in self.X_full.columns]
+        # Of each pair, keep the column that comes first in the file
+        cols_to_drop_corr = sorted({later for later, _, _ in high_corr_pairs})
         
         # Criterion 4: Random Forest importance
         X_for_rf = X_temp.drop(columns=cols_to_drop_corr, errors='ignore')
@@ -209,16 +217,17 @@ class RetailPreprocessor:
         )
         rf.fit(X_for_rf, y)
         
-        importance_series = pd.Series(rf.feature_importances_, index=X_for_rf.columns)
-        zero_importance_cols = importance_series[importance_series == 0.0].index.tolist()
+        self.importance = pd.Series(rf.feature_importances_, index=X_for_rf.columns)
+        zero_importance_cols = self.importance[self.importance == 0.0].index.tolist()
         
         # Apply all filters
         all_cols_to_drop = list(set(
             zero_var_cols + high_missing_cols + cols_to_drop_corr + zero_importance_cols
         ))
-        all_cols_to_drop = [c for c in all_cols_to_drop if c in self.X_full.columns]
         
         self.X_selected = self.X_full.drop(columns=all_cols_to_drop)
+        self.X_train_raw = self.X_selected
+        self.X_test_raw = self.X_test_raw.drop(columns=all_cols_to_drop)
         
         print('=' * 60)
         print('FEATURE SELECTION SUMMARY')
@@ -226,25 +235,10 @@ class RetailPreprocessor:
         print(f'  Initial features        : {self.X_full.shape[1]}')
         print(f'  Zero variance           : -{len(zero_var_cols)}')
         print(f'  Missing > 50%           : -{len(high_missing_cols)}')
-        print(f'  High correlation        : -{len([c for c in cols_to_drop_corr if c in self.X_full.columns])}')
-        print(f'  Zero RF importance      : -{len([c for c in zero_importance_cols if c in self.X_full.columns])}')
+        print(f'  High correlation        : -{len(cols_to_drop_corr)}')
+        print(f'  Zero RF importance      : -{len(zero_importance_cols)}')
         print(f'  Final features          : {self.X_selected.shape[1]}')
         print('=' * 60)
-    
-    def step_5_train_test_split(self) -> None:
-        """Step 5: Split data (before imputation to avoid data leakage)."""
-        y = self.df['Churn']
-        
-        self.X_train_raw, self.X_test_raw, self.y_train, self.y_test = train_test_split(
-            self.X_selected, y,
-            test_size=0.20,
-            random_state=42,
-            stratify=y
-        )
-        
-        print(f'✅ Train/Test split:')
-        print(f'   Train: {self.X_train_raw.shape}  |  Test: {self.X_test_raw.shape}')
-        print(f'   Churn rate — Train: {self.y_train.mean():.3f}  |  Test: {self.y_test.mean():.3f}')
     
     def step_6_imputation(self) -> None:
         """Step 6: Advanced imputation strategy."""
@@ -252,7 +246,7 @@ class RetailPreprocessor:
         self.X_test_scaled = self.X_test_raw.copy()
         
         # 4-A: Median imputation
-        median_cols = ['AvgDaysBetweenPurchases', 'SupportTicketsCount', 'IP_FirstOctet', 'SupportBurden']
+        median_cols = ['AvgDaysBetweenPurchases', 'SupportTicketsCount', 'IP_FirstOctet']
         median_cols = [c for c in median_cols if c in self.X_train_scaled.columns]
         
         if median_cols:
@@ -265,8 +259,7 @@ class RetailPreprocessor:
         if 'SatisfactionScore' in self.X_train_scaled.columns and \
            self.X_train_scaled['SatisfactionScore'].isna().any():
             
-            context_cols = ['SatisfactionScore', 'Recency', 'Frequency',
-                           'CustomerTenureDays', 'SpendingCategory']
+            context_cols = ['SatisfactionScore', 'Frequency', 'SpendingCategory']
             context_cols = [c for c in context_cols if c in self.X_train_scaled.columns]
             
             self.iter_imputer = IterativeImputer(max_iter=10, random_state=42)
@@ -283,8 +276,8 @@ class RetailPreprocessor:
             print('✅ Iterative Imputation: SatisfactionScore')
         
         # 4-C: KNN imputation for Age
-        knn_context = ['Age', 'Frequency', 'MonetaryTotal', 'CustomerTenureDays',
-                      'Recency', 'AgeCategory', 'SpendingCategory']
+        knn_context = ['Age', 'Frequency', 'MonetaryTotal',
+                      'AgeCategory', 'SpendingCategory']
         knn_context = [c for c in knn_context if c in self.X_train_scaled.columns]
         
         if 'Age' in self.X_train_scaled.columns and self.X_train_scaled['Age'].isna().any():
@@ -440,8 +433,8 @@ class RetailPreprocessor:
         self.step_1_cleaning()
         self.step_2_encoding()
         self.step_3_feature_engineering()
-        self.step_4_feature_selection()
-        self.step_5_train_test_split()
+        self.step_4_train_test_split()
+        self.step_5_feature_selection()
         self.step_6_imputation()
         self.step_7_scaling()
         self.step_8_pca()
@@ -455,9 +448,10 @@ class RetailPreprocessor:
 def main():
     """Main entry point."""
     # Configure paths
-    raw_data_path = r'data\raw\retail_customers_COMPLETE_CATEGORICAL.csv'
-    output_dir = r'data\train_test'
-    models_dir = r'models'
+    root = Path(__file__).resolve().parent.parent
+    raw_data_path = root / 'data/raw/retail_customers_COMPLETE_CATEGORICAL.csv'
+    output_dir = root / 'data/train_test'
+    models_dir = root / 'models'
     
     # Run pipeline
     preprocessor = RetailPreprocessor(raw_data_path, output_dir, models_dir)

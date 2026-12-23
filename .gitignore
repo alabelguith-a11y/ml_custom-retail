@@ -2,3 +2,5 @@ venv/
 .env/
 __pycache__/
 *.pyc
+data/raw/online_retail.zip
+.pytest_cache/

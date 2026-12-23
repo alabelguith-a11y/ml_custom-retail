@@ -1,52 +1,42 @@
 # Customer Behavioral Analysis for Retail E-commerce
 
-##  Project Overview
-This project focuses on predicting customer **churn** (attrition) for a gift e-commerce business. By leveraging machine learning, the goal is to identify high-risk customers and enable personalized marketing strategies to improve retention.
+## Overview
+Predicts which customers of a gift e-commerce shop will **not buy again in the next 90 days** (churn), compares six classifiers, and serves the chosen one in a Flask app.
 
-The analysis is based on a dataset of **4,372 clients** with an initial churn rate of **33.3%**.
+## Run
+Windows: use `venv\Scripts\activate`. All commands run from the repo root.
+```
+python -m venv venv && . venv/bin/activate
+pip install -r requirements.txt
+python scr/app.py            # open http://127.0.0.1:5000
+```
+Rebuild everything:
+```
+python scr/churn_data.py     # datasets (downloads the 23 MB source once)
+python scr/train.py          # compare models, save the best (about 15 s)
+python scr/preprocessing.py  # original course pipeline: PCA, SMOTE, exports
+python -m pytest
+```
 
-##  Data Science Pipeline
-The project implements a robust, leak-free pipeline designed for reproducibility:
+## Data
+The original file defines `Churn` as exactly `Recency > 90`, so a model trained on it only reads the answer back.
+The models here use the source transactions of the same 4,372 customers ([UCI Online Retail](https://archive.ics.uci.edu/dataset/352/online+retail), CC BY 4.0):
 
-1.  **Exploration (EDA):** Structural analysis and anomaly detection.
-2.  **Feature Engineering:** * Extracted temporal data from registration dates.
-    * Parsed IP addresses for location-based insights.
-    * Created 10 new business-driven features (e.g., `TenureRecencyRatio`).
-3.  **Encoding:** Applied Ordinal, One-Hot, and Target Encoding to categorical variables.
-4.  **Feature Selection:** Reduced feature space from 86 to 58 relevant features using:
-    * Variance Thresholds.
-    * Missing Value Thresholds (>50%).
-    * Pearson Correlation ($|r| > 0.85$).
-    * Random Forest Feature Importance.
-5.  **Advanced Imputation:**
-    * **Age:** KNN Imputer ($k=5$).
-    * **Satisfaction Score:** Iterative Imputer (MICE).
-    * **Support/Purchases:** Median imputation.
-6.  **Normalization:** Continuous features scaled using `StandardScaler`.
-7.  **PCA (Dimensionality Reduction):** * 2D for visualization.
-    * 10 components for fast modeling.
-    * 25 components for 90% variance retention.
-8.  **Class Balancing:** Applied **SMOTE** to the training set to address class imbalance.
-9.  **Export:** Saved processed datasets and artifacts (`joblib`) for model deployment.
+| Set | Features use purchases before | Churn measured over | Customers | Churn |
+|---|---|---|---|---|
+| Train | 12 June 2011 | the next 90 days | 2,811 | 52.0% |
+| Test | 10 September 2011 | the next 90 days | 3,370 | 43.1% |
 
-##  Key Predictors
-The most significant indicators of churn identified are:
-* **ChurnRiskCategory** ($|r|=0.879$)
-* **Recency** ($|r|=0.859$)
-* **TenureRecencyRatio** ($|r|=0.607$)
+## Results
+Scores and checks: `models/results/churn_comparison.json`. AUC: 0.5 is guessing, 1.0 is perfect.
 
-##  Processed Datasets
-The following datasets are prepared for the modeling phase:
+![Model comparison](reports/model_comparison.png)
 
-| Dataset | Dimensions | Use Case |
-| :--- | :--- | :--- |
-| **X_selected** | 58 Features | Interpretable models (XGBoost, Random Forest) |
-| **X_pca10** | 10 Components | Fast modeling and visualization |
-| **X_pca25** | 25 Components | Performance-oriented (90% variance) |
-
-## 🛠 Tech Stack
-* **Language:** Python
-* **Libraries:** `pandas`, `numpy`, `scikit-learn`, `imbalanced-learn`, `matplotlib`, `seaborn`
+## API
+```
+curl -X POST http://127.0.0.1:5000/predict -H "Content-Type: application/json" \
+  -d '{"recency_days":10,"tenure_days":200,"orders":6,"revenue":1500.5,"items":900,"unique_products":60,"cancelled_orders":0,"orders_last_90d":3}'
+```
 
 ---
 **Author:** Ala Belguith  

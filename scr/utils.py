@@ -6,13 +6,6 @@ import numpy as np
 import pandas as pd
 
 
-# ── Color constants used across plots ─────────────────────────────────────
-BLUE = "#4C9BE8"
-ORANGE = "#E8A44C"
-RED = "#E85C4C"
-CHURN_PALETTE = {0: BLUE, 1: RED}
-
-
 def ip_is_private(ip_str: str) -> int:
     """
     Check if an IP address is private (RFC-1918).
@@ -70,26 +63,12 @@ def ip_first_octet(ip_str: str) -> float:
         return np.nan
 
 
-def detect_missing_values(df: pd.DataFrame, threshold: float = 50.0) -> pd.DataFrame:
-    """
-    Detect columns with missing values above threshold.
-    
-    Args:
-        df: Input DataFrame
-        threshold: Percentage threshold (default: 50%)
-    
-    Returns:
-        DataFrame with missing value statistics
-    """
-    missing = df.isnull().sum()
-    missing_pct = (missing / len(df) * 100).round(2)
-    
-    missing_df = pd.DataFrame({
-        'Manquants': missing,
-        'Pourcentage (%)': missing_pct
-    }).query('Manquants > 0').sort_values('Pourcentage (%)', ascending=False)
-    
-    return missing_df
+def parse_registration_date(dates: pd.Series) -> pd.Series:
+    """Parse the three formats mixed in the raw file: ISO, US (4-digit year), UK (2-digit year)."""
+    parsed = pd.Series(pd.NaT, index=dates.index, dtype='datetime64[ns]')
+    for fmt in ('%Y-%m-%d', '%m/%d/%Y', '%d/%m/%y'):
+        parsed = parsed.fillna(pd.to_datetime(dates, format=fmt, errors='coerce'))
+    return parsed
 
 
 def get_high_correlation_pairs(corr_matrix: pd.DataFrame, threshold: float = 0.85) -> list:
@@ -122,7 +101,7 @@ def get_high_correlation_pairs(corr_matrix: pd.DataFrame, threshold: float = 0.8
 
 def create_engineered_features(df: pd.DataFrame) -> pd.DataFrame:
     """
-    Create 10 derived features for enhanced ML signal.
+    Create 6 derived features.
     
     Args:
         df: Input DataFrame with raw features
@@ -132,59 +111,14 @@ def create_engineered_features(df: pd.DataFrame) -> pd.DataFrame:
     """
     df = df.copy()
     
-    # 1. Spending intensity (£ per day since last purchase)
-    df['MonetaryPerDay'] = df['MonetaryTotal'] / (df['Recency'] + 1)
-    
-    # 2. Average basket value
+    # Ratios built on Recency or tenure are left out: they give the answer away.
     df['AvgBasketValue'] = df['MonetaryTotal'] / df['Frequency'].replace(0, np.nan)
-    
-    # 3. Tenure-Recency ratio (high = inactive despite longevity)
-    df['TenureRecencyRatio'] = df['Recency'] / (df['CustomerTenureDays'] + 1)
-    
-    # 4. Cancellation rate per frequency
     df['CancelPerFreq'] = df['CancelledTransactions'] / (df['Frequency'] + 1)
-    
-    # 5. Share of max order in total
     df['MaxOrderShare'] = df['MonetaryMax'] / (df['MonetaryTotal'].abs() + 1)
-    
-    # 6. Support burden (tickets per tenure day)
-    df['SupportBurden'] = df['SupportTicketsCount'] / (df['CustomerTenureDays'] + 1)
-    
-    # 7. Product breadth per transaction
     df['ProdBreadthPerTrans'] = df['UniqueProducts'] / (df['Frequency'] + 1)
-    
-    # 8. Flag: recent customer (tenure < 90 days)
-    df['IsNewCustomer'] = (df['CustomerTenureDays'] < 90).astype(int)
-    
-    # 9. Flag: high cancellation rate (> 10% of transactions)
     df['HighCancelFlag'] = (
         (df['CancelledTransactions'] / (df['TotalTransactions'] + 1)) > 0.10
     ).astype(int)
-    
-    # 10. Years active since registration (reference: 2011)
-    df['RegYearsActive'] = 2011 - df['RegYear'].fillna(2010)
+    df['RegYearsActive'] = 2011 - df['RegYear']
     
     return df
-
-
-def print_preprocessing_summary(original_shape: tuple, final_shape: tuple, 
-                                dropped_features: dict) -> None:
-    """
-    Print summary statistics of preprocessing.
-    
-    Args:
-        original_shape: Original data shape (rows, cols)
-        final_shape: Final data shape (rows, cols)
-        dropped_features: Dict with feature drop categories and counts
-    """
-    print('=' * 60)
-    print('  RÉSUMÉ PRÉTRAITEMENT')
-    print('=' * 60)
-    print(f'  Observations          : {original_shape[0]:,}')
-    print(f'  Features initiales    : {original_shape[1]}')
-    print(f'  Features finales      : {final_shape[1]}')
-    print()
-    print('  Suppressions :')
-    for category, count in dropped_features.items():
-        print(f'    {category:30s} : -{count}')
-    print('=' * 60)
