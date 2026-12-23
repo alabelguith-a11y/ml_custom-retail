@@ -13,7 +13,9 @@ def client():
 
 
 def test_home_page(client):
-    assert client.get('/').status_code == 200
+    page = client.get('/')
+    assert page.status_code == 200
+    assert all(f'[{i}, ' in page.text for i in customers.index)   # every customer is in the plot
 
 
 def test_active_customer_scores_lower_than_inactive(client):
@@ -22,6 +24,7 @@ def test_active_customer_scores_lower_than_inactive(client):
     low, high = (client.post('/predict', json=x).get_json() for x in (GOOD, lost))
     assert low['churn_probability'] < 0.5 < high['churn_probability']
     assert (low['churn'], high['churn']) == (False, True)
+    assert low['similar_customers_left'] < 0.43 < high['similar_customers_left']
 
 
 def test_a_recent_buyer_is_not_riskier_than_an_old_one(client):

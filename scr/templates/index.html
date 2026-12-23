@@ -3,95 +3,277 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Customer churn</title>
+<title>Will this customer come back?</title>
+<link rel="icon" href="data:,">
+<link rel="preload" href="{{ url_for('static', filename='familjen-grotesk.woff2') }}" as="font" type="font/woff2" crossorigin>
 <style>
-  :root { color-scheme: light; --ink: #22211d; --soft: #64625a; --line: #d9d7ce; --accent: #1f5fae; }
-  body { font: 16px/1.5 system-ui, sans-serif; color: var(--ink); background: #fcfcfb; max-width: 960px; margin: 0 auto; padding: 24px 16px 64px; }
-  h1 { font-size: 26px; margin: 0; } h2 { font-size: 19px; margin: 40px 0 8px; }
-  p { margin: 4px 0 16px; color: var(--soft); }
-  form, .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: end; }
-  #form { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
-  label { display: block; font-size: 14px; }
-  input { font: inherit; width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #8b897f; border-radius: 4px; background: #fff; color: inherit; }
-  button { font: inherit; padding: 8px 16px; border: 1px solid var(--accent); border-radius: 4px; background: var(--accent); color: #fff; cursor: pointer; }
-  button.id { background: none; color: var(--accent); padding: 4px 10px; }
-  :focus-visible { outline: 3px solid #e09a2b; outline-offset: 2px; }
-  #out { min-height: 84px; margin-top: 20px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 4px; }
-  #out strong { font-size: 24px; display: block; }
-  .scroll { overflow-x: auto; }
-  table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
-  th, td { text-align: right; padding: 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
-  th:first-child, td:first-child { text-align: left; } tr.best { font-weight: 600; }
+  @font-face { font-family: "Familjen Grotesk"; src: url("{{ url_for('static', filename='familjen-grotesk.woff2') }}") format("woff2"); font-weight: 400 700; font-display: swap; }
+  :root {
+    color-scheme: light;
+    --tissue: #eceaf6; --aubergine: #2f1a4a; --soft: #5e4f78; --line: #c9c2de;
+    --stayed: #6a5fc1; --left: #d9480f; --error: #a8230a;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 17px/1.5 "Familjen Grotesk", sans-serif; color: var(--aubergine); background: #fff; }
+  p, h1, h2 { margin: 0; }
+  .wrap { max-width: 1160px; margin: 0 auto; padding: 0 24px; }
+  .soft { color: var(--soft); }
+  h1 { font-size: clamp(36px, 5.6vw, 68px); font-weight: 700; line-height: 1; letter-spacing: -0.035em; text-wrap: balance; }
+  h2 { font-size: 24px; font-weight: 600; line-height: 1.25; letter-spacing: -0.01em; }
+
+  .crowd { background: var(--tissue); padding: 40px 0 28px; }
+  .intro { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 16px 48px; align-items: end; }
+  .key { display: flex; flex-wrap: wrap; gap: 4px 20px; margin-top: 8px; font-weight: 500; }
+  .key span::before { content: ""; display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 7px; background: var(--dot); }
+  #plot { position: relative; height: 400px; margin-top: 20px; }
+  #dots { display: block; width: 100%; height: 100%; cursor: pointer; }
+  #pin { position: absolute; left: 0; top: 0; bottom: 56px; width: 2px; background: var(--aubergine); pointer-events: none; transition: transform .45s cubic-bezier(.2, .8, .2, 1); }
+  #pin b { position: absolute; top: 0; left: 0; padding: 2px 10px 3px; font-size: 20px; font-weight: 700; color: #fff; background: var(--aubergine); white-space: nowrap; }
+  #pin.flip b { left: auto; right: 0; }
+  #tip { position: absolute; padding: 5px 10px; font-size: 15px; line-height: 1.35; color: #fff; background: var(--aubergine); border-radius: 4px; pointer-events: none; white-space: nowrap; }
+
+  .detail { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 40px 72px; padding-top: 48px; padding-bottom: 64px; }
+  #verdict { font-size: clamp(30px, 3.6vw, 44px); font-weight: 700; line-height: 1.08; letter-spacing: -0.025em; text-wrap: balance; }
+  #why { margin-top: 16px; font-size: 19px; max-width: 34em; }
+  #outcome { margin-top: 12px; font-size: 19px; font-weight: 600; }
+  #outcome::before { content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 9px; border-radius: 50%; background: var(--dot); }
+  .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; margin: 20px 0 24px; }
+  label { display: block; font-size: 16px; font-weight: 500; }
+  input { display: block; width: 100%; height: 46px; margin-top: 4px; padding: 0 12px; font: inherit; font-size: 18px; font-weight: 400; color: inherit; background: #fff; border: 1px solid #857a9c; border-radius: 4px; }
+  input[aria-invalid=true] { border: 2px solid var(--error); }
+  .error { font-size: 15px; line-height: 1.35; margin-top: 5px; color: var(--error); }
+  .error:empty { display: none; }
+  button { min-height: 46px; padding: 0 22px; font: inherit; font-weight: 600; color: #fff; background: var(--aubergine); border: 2px solid var(--aubergine); border-radius: 4px; cursor: pointer; }
+  button:hover { background: #46296c; border-color: #46296c; }
+  button.quiet { color: var(--aubergine); background: none; }
+  button.quiet:hover { background: var(--tissue); }
+  #lookup { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-top: 32px; }
+  #lookup label { flex: 0 1 150px; }
+  :focus-visible { outline: 3px solid var(--stayed); outline-offset: 3px; }
+  [hidden] { display: none !important; }
+
+  .models { border-top: 1px solid var(--line); padding-top: 48px; padding-bottom: 72px; }
+  .models p { max-width: 44em; margin-top: 6px; }
+  .scroll { overflow-x: auto; margin-top: 20px; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 9px 14px; text-align: right; white-space: nowrap; }
+  th { font-weight: 500; color: var(--soft); border-bottom: 2px solid var(--aubergine); }
+  td { border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child { text-align: left; }
+  tr.used td { font-weight: 700; background: var(--tissue); }
+  @media (max-width: 820px) {
+    .wrap { padding-left: 18px; padding-right: 18px; }
+    .intro, .detail { grid-template-columns: minmax(0, 1fr); }
+    .crowd { padding-top: 28px; }
+    #plot { height: 340px; }
+    .detail { padding-top: 32px; }
+  }
+  @media (max-width: 400px) { .fields { gap: 14px 12px; } label { font-size: 15px; } }
+  @media (prefers-reduced-motion: reduce) { #pin { transition: none; } }
 </style>
 </head>
 <body>
-<h1>Will this customer come back?</h1>
-<p>Estimates the chance that a customer buys nothing in the next 90 days.</p>
+{% set labels = {'recency_days': 'Days since last order', 'tenure_days': 'Days since first order', 'orders': 'Orders', 'orders_last_90d': 'Orders in last 90 days', 'revenue': 'Total spent (£)', 'items': 'Items bought', 'unique_products': 'Different products', 'cancelled_orders': 'Cancelled orders'} %}
+<main>
+  <section class="crowd"><div class="wrap">
+    <div class="intro">
+      <h1>Will this customer come back?</h1>
+      <div>
+        <p>Each dot is a real customer of a gift shop on 10 September 2011, placed by predicted risk. Pick one.</p>
+        <p class="key"><span style="--dot: var(--stayed)">Bought again within 90 days</span><span style="--dot: var(--left)">Did not</span></p>
+      </div>
+    </div>
+    <div id="plot">
+      <canvas id="dots" role="img" aria-label="{{ crowd | length }} customers placed by predicted risk. The share who did not buy again rises from left to right. Use the customer ID field below to choose one by keyboard."></canvas>
+      <div id="pin" aria-hidden="true" hidden><b></b></div>
+      <div id="tip" aria-hidden="true" hidden></div>
+    </div>
+  </div></section>
 
-<h2>Load a real customer</h2>
-<p>Known on 10 September 2011. We also know what each one did afterwards.</p>
-<form id="lookup">
-  <label>Customer ID <input name="id" inputmode="numeric" pattern="[0-9]+" required></label>
-  <button>Load and predict</button>
-</form>
-<div class="row" style="margin-top:12px">{% for id in samples %}<button type="button" class="id">{{ id }}</button>{% endfor %}</div>
+  <section class="detail wrap">
+    <div id="answer">
+      <div role="status">
+        <p id="verdict">Pick a customer</p>
+        <p id="why" class="soft"></p>
+        <p id="outcome" hidden></p>
+      </div>
+      <form id="lookup" novalidate>
+        <label>Customer ID <input name="id" inputmode="numeric" autocomplete="off" aria-describedby="e-id"></label>
+        <button class="quiet">Show</button>
+        <button class="quiet" type="button" id="random">Pick at random</button>
+      </form>
+      <p class="error" id="e-id"></p>
+    </div>
+    <form id="form" novalidate>
+      <h2>Their orders so far</h2>
+      <p class="soft">Change any value to see how the risk moves.</p>
+      <div class="fields">
+        {% for f, label in labels.items() %}
+        <div><label>{{ label }} <input name="{{ f }}" type="number" min="0" step="{{ '0.01' if f == 'revenue' else '1' }}" aria-describedby="e-{{ f }}"></label><p class="error" id="e-{{ f }}"></p></div>
+        {% endfor %}
+      </div>
+      <button>Predict</button>
+    </form>
+  </section>
 
-<h2>Or enter your own</h2>
-{% set labels = {'recency_days': 'Days since last order', 'tenure_days': 'Days since first order', 'orders': 'Orders', 'revenue': 'Total spent (£)', 'items': 'Items bought', 'unique_products': 'Different products', 'cancelled_orders': 'Cancelled orders', 'orders_last_90d': 'Orders in last 90 days'} %}
-<form id="form">
-  {% for f in features %}
-  <label>{{ labels[f] }} <input name="{{ f }}" type="number" min="0" step="{{ '0.01' if f == 'revenue' else '1' }}" required></label>
-  {% endfor %}
-  <button>Predict</button>
-</form>
-<div id="out" role="status">Load a customer or fill in the form.</div>
-
-<h2>Model comparison</h2>
-<p>Trained on {{ results.train_rows }} customers from June, tested on {{ results.test_rows }} from September. The app uses {{ results.chosen }}.</p>
-<div class="scroll"><table>
-  <tr><th>Model</th><th>Train AUC</th><th>Validation AUC</th><th>Gap</th><th>Test AUC</th><th>Accuracy</th><th>Precision</th><th>Recall</th></tr>
-  {% for name, m in results.models.items() %}
-  <tr{% if name == results.chosen %} class="best"{% endif %}><td>{{ name }}{% if m.overfit %} (overfits){% endif %}</td>
-  {% for k in ['train_auc', 'cv_auc', 'gap', 'test_auc', 'accuracy', 'precision', 'recall'] %}<td>{{ '%.3f' % m[k] }}</td>{% endfor %}</tr>
-  {% endfor %}
-</table></div>
+  <section class="models wrap">
+    <h2>Six models, nearly the same score</h2>
+    <p class="soft">Trained on {{ '{:,}'.format(results.train_rows) }} customers from June and tested on {{ '{:,}'.format(results.test_rows) }} from September. AUC runs from 0.5 (guessing) to 1.0 (perfect). A large gap between training and validation means overfitting.</p>
+    <div class="scroll" tabindex="0" role="region" aria-label="Model comparison"><table>
+      <thead><tr><th scope="col">Model</th><th scope="col">Training AUC</th><th scope="col">Validation AUC</th><th scope="col">Gap</th><th scope="col">Test AUC</th><th scope="col">Accuracy</th><th scope="col">Precision</th><th scope="col">Recall</th></tr></thead>
+      <tbody>{% for name, m in results.models.items() %}
+      <tr{% if name == results.chosen %} class="used"{% endif %}><td>{{ name }}{% if name == results.chosen %} (used here){% endif %}{% if m.overfit %} (overfits){% endif %}</td>
+      {% for k in ['train_auc', 'cv_auc', 'gap', 'test_auc'] %}<td>{{ '%.3f' % m[k] }}</td>{% endfor %}{% for k in ['accuracy', 'precision', 'recall'] %}<td>{{ '%.0f' % (m[k] * 100) }}%</td>{% endfor %}</tr>
+      {% endfor %}</tbody>
+    </table></div>
+  </section>
+</main>
 
 <script>
-const form = document.getElementById('form'), lookup = document.getElementById('lookup'), out = document.getElementById('out');
-let latest = 0;
-function show(title, text) {
-  const s = document.createElement('strong'); s.textContent = title;
-  out.replaceChildren(s, text);
+const $ = id => document.getElementById(id);
+const labels = {{ labels | tojson }}, crowd = {{ crowd | tojson }};
+const average = {{ average }}, edges = [0, ...{{ bands | tojson }}, 1];
+const form = $('form'), lookup = $('lookup'), idInput = lookup.elements.id, canvas = $('dots');
+const color = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const percent = x => `${Math.round(x * 100)}%`;
+const FOOT = 56;                       // space under the dots for the axis
+let latest = 0, dots = [], step = 6, chosen = null, risk = null, share = null;
+
+/* The crowd: one dot per customer, stacked in columns by risk. Those who left sit at the bottom. */
+function draw() {
+  const w = canvas.clientWidth, h = canvas.clientHeight, ratio = devicePixelRatio || 1;
+  canvas.width = w * ratio; canvas.height = h * ratio;
+  const c = canvas.getContext('2d');
+  c.scale(ratio, ratio);
+  const base = h - FOOT, sorted = [...crowd].sort((a, b) => b[2] - a[2]);
+  for (step = 14; step > 2; step -= 0.25) {   // largest dots whose tallest column still fits
+    const count = {};
+    let most = 0;
+    for (const d of crowd) { const k = Math.floor(d[1] * w / step); most = Math.max(most, count[k] = (count[k] || 0) + 1); }
+    if (most * step <= base - 44) break;
+  }
+  const height = {};
+  dots = sorted.map(([id, p, left]) => {
+    const k = Math.floor(p * w / step), n = height[k] = (height[k] || 0) + 1;
+    return {id, p, left, x: (k + 0.5) * step, y: base - (n - 0.5) * step};
+  });
+  const fill = [color('--stayed'), color('--left')], ink = color('--aubergine');
+  for (const d of dots) {
+    c.fillStyle = fill[d.left];
+    c.beginPath(); c.arc(d.x, d.y, step * 0.42, 0, 7); c.fill();
+  }
+  const me = dots.find(d => d.id === chosen);
+  if (me) {
+    c.strokeStyle = ink; c.lineWidth = 2.5;
+    c.beginPath(); c.arc(me.x, me.y, step * 0.42 + 3, 0, 7); c.stroke();
+  }
+  c.fillStyle = ink; c.fillRect(0, base, w, 1);
+  c.font = `500 15px "Familjen Grotesk", sans-serif`; c.textBaseline = 'top';
+  for (const [x, text, align] of [[0, w < 500 ? '0%' : '0% risk', 'left'], [w / 2, '50%', 'center'], [w, '100%', 'right']]) {
+    c.textAlign = align; c.fillText(text, x, base + 32);
+  }
+  if (risk !== null) {                  // the fifth of customers this one is compared with
+    let i = edges.findIndex((e, k) => k && risk < e) - 1; if (i < 0) i = 4;
+    const scores = crowd.map(d => d[1]), a = i ? edges[i] * w : Math.min(...scores) * w, b = i < 4 ? edges[i + 1] * w : Math.max(...scores) * w;
+    c.fillRect(a, base + 7, b - a, 4);
+    const text = `${percent(share)} of this group left`, half = c.measureText(text).width / 2;
+    c.textAlign = 'center'; c.fillText(text, Math.min(Math.max((a + b) / 2, half), w - half), base + 14);
+    $('pin').style.transform = `translateX(${Math.min(risk * w, w - 2)}px)`;
+    $('pin').classList.toggle('flip', risk * w > w - 80);
+  }
+  $('pin').hidden = risk === null;
+}
+function near(e) {
+  const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top;
+  let best, reach = e.pointerType === 'touch' ? 24 : 12;
+  for (const d of dots) { const far = Math.hypot(d.x - x, d.y - y); if (far < reach) { reach = far; best = d; } }
+  return best;
+}
+canvas.addEventListener('pointermove', e => {
+  const d = e.pointerType === 'touch' ? null : near(e), tip = $('tip');
+  tip.hidden = !d;
+  if (!d) return;
+  tip.textContent = `Customer ${d.id}: ${percent(d.p)} risk, ${d.left ? 'left' : 'came back'}`;
+  tip.style.top = `${Math.max(d.y - 42, 0)}px`;
+  tip.style.left = `${Math.min(Math.max(d.x - tip.offsetWidth / 2, 0), canvas.clientWidth - tip.offsetWidth)}px`;
+});
+canvas.addEventListener('pointerleave', () => { $('tip').hidden = true; });
+canvas.addEventListener('click', e => { const d = near(e); if (d) show(d.id); });
+
+function message(title, text) {
+  risk = null; $('verdict').textContent = title; $('why').textContent = text; $('outcome').hidden = true; draw();
+}
+function setError(input, text) {
+  $(input.getAttribute('aria-describedby')).textContent = text;
+  if (text) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
+}
+// API messages use field names. Show each one under its field, in the words of the form.
+function showErrors(errors) {
+  const names = Object.keys(labels).sort((a, b) => b.length - a.length);
+  const pattern = new RegExp(`\\b(${names.join('|')})\\b`, 'g');
+  let first;
+  for (const e of errors) {
+    const found = e.match(pattern);
+    if (!found) continue;
+    const input = form.elements[found[0]];
+    const text = input.value === '' && found.length === 1 ? 'Enter a number, 0 or more' : e.replace(pattern, n => `“${labels[n]}”`);
+    setError(input, text[0].toUpperCase() + text.slice(1));
+    first ??= input;
+  }
+  message('No prediction yet', first ? 'Fix the marked fields, then select Predict.' : errors.join('. '));
+  first?.focus();
 }
 async function call(url, options) {
   const r = await fetch(url, options), body = await r.json();
-  if (!r.ok) throw new Error(body.errors.join('. '));
+  if (!r.ok) throw Object.assign(new Error(), {errors: body.errors});
   return body;
 }
-async function run(work) {
+async function run(work, onErrors) {
   const mine = ++latest;
-  let result;
-  try { result = await work(); } catch (e) { result = ['Could not predict', e.message]; }
-  if (mine === latest) show(...result);
+  document.querySelectorAll('input').forEach(i => setError(i, ''));
+  try { await work(() => mine === latest); }
+  catch (e) {
+    if (mine !== latest) return;
+    if (e.errors) onErrors(e.errors); else message('The app did not answer', 'Check that it is still running, then try again.');
+  }
 }
-async function predict(actual) {
+async function predict(current, left) {
   const r = await call('/predict', {method: 'POST', headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(Object.fromEntries(new FormData(form)))});
-  const real = actual === undefined ? '' : actual ? ' In reality, they did not come back.' : ' In reality, they came back.';
-  return [`${(r.churn_probability * 100).toFixed(0)}% chance of leaving`,
-          (r.churn ? 'Likely to leave.' : 'Likely to come back.') + real];
+  if (!current()) return;
+  risk = r.churn_probability; share = r.similar_customers_left;
+  $('pin').firstChild.textContent = percent(risk);
+  $('verdict').textContent = r.churn ? 'Probably not coming back' : 'Probably coming back';
+  $('why').textContent = `The predicted risk of leaving is ${percent(risk)}. Among customers with similar scores, ${percent(share)} really left, compared with ${percent(average)} of all customers.`;
+  $('outcome').hidden = left === undefined;
+  if (left !== undefined) {
+    $('outcome').style.setProperty('--dot', `var(${left ? '--left' : '--stayed'})`);
+    $('outcome').textContent = `Customer ${chosen} ${left ? 'left' : 'came back'}. The model was ${left === r.churn ? 'right' : 'wrong'}.`;
+  }
+  draw();
 }
-function load(id) {
-  lookup.elements.id.value = id;
-  run(async () => {
+function show(id, scroll = true) {
+  idInput.value = id;
+  run(async current => {
+    if (!/^\d+$/.test(id)) throw {errors: ['Enter a customer number, for example 17925']};
     const c = await call('/customers/' + id);
+    if (!current()) return;
     for (const [k, v] of Object.entries(c.features)) form.elements[k].value = v;
-    return predict(c.actually_churned);
-  });
+    chosen = Number(id);
+    await predict(current, c.actually_churned);
+    if (scroll && current()) $('outcome').scrollIntoView({block: 'nearest'});
+  }, errors => { chosen = null; setError(idInput, errors.join('. ')); message('No customer selected', 'Try another ID, or pick a dot.'); });
 }
-form.addEventListener('submit', e => { e.preventDefault(); run(() => predict()); });
-lookup.addEventListener('submit', e => { e.preventDefault(); load(lookup.elements.id.value); });
-document.querySelectorAll('button.id').forEach(b => b.addEventListener('click', () => load(b.textContent)));
+form.addEventListener('submit', e => {
+  e.preventDefault(); chosen = null; idInput.value = '';
+  run(async current => { await predict(current); if (current()) $('why').scrollIntoView({block: 'nearest'}); }, showErrors);
+});
+form.addEventListener('input', () => { latest++; chosen = null; idInput.value = ''; message('Values changed', 'Select Predict to see the new risk.'); });
+lookup.addEventListener('submit', e => { e.preventDefault(); show(idInput.value.trim()); });
+$('random').addEventListener('click', () => show(crowd[Math.floor(Math.random() * crowd.length)][0]));
+new ResizeObserver(draw).observe(canvas);
+document.fonts.ready.then(draw);
+show(17925, false);
 </script>
 </body>
 </html>

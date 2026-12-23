@@ -3,6 +3,8 @@
 ## Overview
 Predicts which customers of a gift e-commerce shop will **not buy again in the next 90 days** (churn), compares six classifiers, and serves the chosen one in a Flask app.
 
+![The app: every customer placed by predicted risk](reports/app.png)
+
 ## Run
 Windows: use `venv\Scripts\activate`. All commands run from the repo root.
 ```
@@ -33,6 +35,7 @@ Scores and checks: `models/results/churn_comparison.json`. AUC: 0.5 is guessing,
 ![Model comparison](reports/model_comparison.png)
 
 ## API
+The answer also gives `similar_customers_left`: the share of September customers in the same fifth of scores who really left.
 ```
 curl -X POST http://127.0.0.1:5000/predict -H "Content-Type: application/json" \
   -d '{"recency_days":10,"tenure_days":200,"orders":6,"revenue":1500.5,"items":900,"unique_products":60,"cancelled_orders":0,"orders_last_90d":3}'

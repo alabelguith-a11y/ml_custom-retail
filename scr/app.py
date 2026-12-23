@@ -4,6 +4,7 @@ import json
 import math
 
 import joblib
+import numpy as np
 import pandas as pd
 from flask import Flask, jsonify, render_template, request
 from werkzeug.exceptions import HTTPException
@@ -15,6 +16,11 @@ app.json.sort_keys = False
 model = joblib.load(ROOT / 'models/churn_model.joblib')
 results = json.loads((ROOT / 'models/results/churn_comparison.json').read_text())
 customers = pd.read_csv(OUT_DIR / 'test.csv', index_col='CustomerID')
+
+# Evidence shown with each prediction: how many September customers with a similar score really left.
+_scores = model.predict_proba(customers[FEATURES])[:, 1]
+band_edges = np.quantile(_scores, [0.2, 0.4, 0.6, 0.8])
+band_left = customers['Churn'].groupby(np.digitize(_scores, band_edges)).mean()
 
 
 def validate(data) -> tuple[dict, list[str]]:
@@ -46,8 +52,11 @@ def validate(data) -> tuple[dict, list[str]]:
 
 @app.get('/')
 def home():
-    return render_template('index.html', features=FEATURES, results=results,
-                           samples=customers.sample(8, random_state=1).index.tolist())
+    return render_template('index.html', results=results,
+                           average=customers['Churn'].mean(),
+                           bands=band_edges.round(4).tolist(),
+                           crowd=list(zip(customers.index.tolist(), _scores.round(4).tolist(),
+                                          customers['Churn'].tolist())))
 
 
 @app.get('/customers/<int:customer_id>')
@@ -65,7 +74,8 @@ def predict():
     if errors:
         return jsonify(errors=errors), 400
     p = float(model.predict_proba(pd.DataFrame([values], columns=FEATURES))[0, 1])
-    return jsonify(churn_probability=round(p, 4), churn=p >= 0.5, model=results['chosen'])
+    return jsonify(churn_probability=round(p, 4), churn=p >= 0.5, model=results['chosen'],
+                   similar_customers_left=round(float(band_left[np.digitize(p, band_edges)]), 4))
 
 
 @app.errorhandler(HTTPException)
